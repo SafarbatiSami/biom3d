@@ -116,6 +116,17 @@ USE_DEEP_SUPERVISION = False
 # should not be set to True if object classes are overlapping in the masks
 USE_SOFTMAX = True 
 
+# instance segmentation (set automatically by the preprocessing with --instance_seg)
+# the instance masks are converted into 3 classes (background, object interior, object edge)
+# and the predictions are split back into individual objects with a seeded watershed
+INSTANCE_SEG = False
+# objects smaller than this number of voxels are removed after prediction
+# (estimated automatically from the sizes of the annotated objects)
+INSTANCE_MIN_SIZE = 0
+# minimum probability of a voxel to be an object interior to be used as a watershed seed
+# increase it if touching objects are merged, decrease it if objects are lost
+INSTANCE_SEED_THRESHOLD = 0.5
+
 # training loop parameters
 USE_FP16 = True
 NUM_WORKERS = 6
@@ -275,15 +286,25 @@ PREDICTOR = Dict(
         tta=True,),
 )
 
-POSTPROCESSOR = Dict(
-    fct="Seg",
-    kwargs=Dict(
-        use_softmax=USE_SOFTMAX,
-        keep_biggest_only=False,
-        keep_big_only=False,
-        is_2d=IS_2D,
-    ),
-)
+if INSTANCE_SEG:
+    POSTPROCESSOR = Dict(
+        fct="Instance",
+        kwargs=Dict(
+            min_size=INSTANCE_MIN_SIZE,
+            seed_threshold=INSTANCE_SEED_THRESHOLD,
+            is_2d=IS_2D,
+        ),
+    )
+else:
+    POSTPROCESSOR = Dict(
+        fct="Seg",
+        kwargs=Dict(
+            use_softmax=USE_SOFTMAX,
+            keep_biggest_only=False,
+            keep_big_only=False,
+            is_2d=IS_2D,
+        ),
+    )
 
 ############################################################################
 # end of config file

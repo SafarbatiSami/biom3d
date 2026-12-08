@@ -121,3 +121,26 @@ If you have any doubt about how to write a value or on syntaxe, check how we do 
         ),
     )
     ```
+## Instance segmentation
+Biom3d trains semantic segmentation models, but it can also separate individual objects (for example touching nuclei or cells) if you provide **instance masks**: masks where `0` is the background and every object has its own integer ID.
+
+Use the `--instance_seg` option during preprocessing (or `biom3d.preprocess_train`):
+```bash
+python -m biom3d.preprocess_train --img_dir path/to/img --msk_dir path/to/instance_msk --instance_seg
+```
+
+What happens:
+1. **Preprocessing:** each instance mask is converted into 3 classes: background (0), object interior (1) and object edge (2). The edge class lets the model learn where one object stops and the next begins, even when objects touch. `--num_classes` is ignored in this mode.
+2. **Auto-configuration:** the sizes of all annotated objects are measured and the minimum object size is set to half of the 5% percentile of these sizes (`INSTANCE_MIN_SIZE` in the config). You can force a value with `--instance_min_size`. The config uses the `Instance` post-processor.
+3. **Prediction:** the `Instance` post-processor resamples the probabilities to the original image shape. Connected regions of confident interior voxels become seeds, and a watershed grows them inside the predicted foreground. Objects smaller than `min_size` are removed. The output is a label image: `0` for background and `1..N` for the N objects, saved as `uint8`, `uint16` or `uint32` depending on N.
+
+The post-processing part of the config file then looks like:
+```yaml
+POSTPROCESSOR:
+  fct: Instance
+  kwargs:
+    min_size: 119
+    seed_threshold: 0.5
+    is_2d: false
+```
+`seed_threshold` is the minimum probability of a voxel to be an object interior to be used as a seed. Increase it if touching objects are merged, decrease it if objects are missed. Both parameters can be changed in the `log/config.yaml` file of a trained model, without retraining.

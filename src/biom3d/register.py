@@ -98,9 +98,10 @@ predictors = AttrDict(
     SegPatch = AttrDict(fct=seg_predict_patch_2, kwargs=AttrDict()),
 )
 
-from biom3d.predictors import seg_postprocessing
+from biom3d.predictors import seg_postprocessing, instance_postprocessing
 
 postprocessors = AttrDict(
-    Seg = AttrDict(fct=seg_postprocessing, kwargs=AttrDict())
+    Seg      = AttrDict(fct=seg_postprocessing, kwargs=AttrDict()),
+    Instance = AttrDict(fct=instance_postprocessing, kwargs=AttrDict()),
 )
 

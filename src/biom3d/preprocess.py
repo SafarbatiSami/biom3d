@@ -18,7 +18,16 @@ import argparse
 import pandas as pd
 
 from biom3d.auto_config import auto_config, data_fingerprint
-from biom3d.utils import one_hot_fast, resize_3d, save_python_config,DataHandlerFactory
+from biom3d.utils import (
+    one_hot_fast,
+    resize_3d,
+    save_python_config,
+    DataHandlerFactory,
+    INSTANCE_NUM_CLASSES,
+    instances_to_3class,
+    instance_fingerprint,
+    estimate_min_size,
+)
 
 #---------------------------------------------------------------------------
 # Define the CSV file for KFold split
@@ -811,6 +820,7 @@ class Preprocessing:
         split_rate_for_single_img:float=0.25,
         num_kfolds:int=5,
         is_2d:bool=False,
+        instance_seg:bool=False,
         ):
         """
         Initialize the Preprocessing class.
@@ -849,6 +859,10 @@ class Preprocessing:
             Number of folds to generate for K-Fold validation.
         is_2d : bool, default=False
             Whether the dataset is 2D (True) or 3D (False).
+        instance_seg : bool, default=False
+            Whether the masks are instance masks (one integer ID per object). If True,
+            masks are converted to background (0), object interior (1) and object edge (2)
+            before preprocessing, so `num_classes` must be 3 (background included).
         """
         self.img_path=img_path
         self.msk_path=msk_path
@@ -911,6 +925,9 @@ class Preprocessing:
         
         # If the image is 2d:
         self.is_2d = is_2d
+
+        # If the masks are instance masks, convert them to background/interior/edge masks
+        self.instance_seg = instance_seg
 
     def _split_single(self)->dict[str,Any]:
         """
@@ -1029,6 +1046,8 @@ class Preprocessing:
             img,img_meta = self.handler.load(i)
             if self.msk_path is not None:
                 msk, _ = self.handler.load(m)
+                if self.instance_seg:
+                    msk = instances_to_3class(msk)
                 img, msk, fg = seg_preprocessor(
                     img                 =img, 
                     img_meta            =img_meta if not image_was_split else split_meta,
@@ -1102,6 +1121,8 @@ def auto_config_preprocess(
         print_param:bool=False,
         debug:bool=False,
         is_2d:bool=False,
+        instance_seg:bool=False,
+        instance_min_size:Optional[int]=None,
         ):
     """
     Preprocess medical segmentation data and auto-generate a training configuration.
@@ -1159,7 +1180,36 @@ def auto_config_preprocess(
         If True, run preprocessing with verbose logging and no progress bar.
     is_2d : bool, default=False
         Whether the dataset is 2D instead of 3D.
+    instance_seg : bool, default=False
+        Whether the masks are instance masks (one integer ID per object, 0 being the background).
+        If True, the masks are converted to background/interior/edge masks, `num_classes` is
+        ignored, and the generated config splits predictions into individual objects.
+    instance_min_size : int, optional
+        Only with `instance_seg`. Objects smaller than this number of voxels are removed after
+        prediction. If None, it is estimated from the sizes of the annotated objects.
     """
+    if instance_seg:
+        assert msk_path is not None, "[Error] Instance segmentation mode requires a mask collection (msk_path)."
+        if num_classes != INSTANCE_NUM_CLASSES and num_classes != 1:
+            print("[Warning] Instance segmentation mode: num_classes={} is ignored and set to {} (object interior and object edge).".format(num_classes, INSTANCE_NUM_CLASSES))
+        num_classes = INSTANCE_NUM_CLASSES
+        if use_one_hot or remove_bg:
+            print("[Warning] Instance segmentation mode: use_one_hot and remove_bg are not supported and will be ignored.")
+            use_one_hot = remove_bg = False
+        if instance_min_size is None:
+            if not print_param: print("Computing object sizes from the instance masks...")
+            sizes = instance_fingerprint(msk_path)
+            instance_min_size = estimate_min_size(sizes)
+            if not print_param:
+                if len(sizes) > 0:
+                    print("Number of annotated objects:", len(sizes))
+                    print("Object sizes (voxels): min {}, 5% percentile {}, median {}, max {}".format(
+                        sizes.min(), int(np.percentile(sizes, 5)), int(np.median(sizes)), sizes.max()))
+                else:
+                    print("[Warning] No object found in the instance masks.")
+                print("Estimated minimum object size (voxels):", instance_min_size)
+                print("")
+
     median_size, median_spacing, mean, std, perc_005, perc_995 = data_fingerprint(img_path, msk_path if ct_norm else None)
     if not print_param:
         print("Data fingerprint:")
@@ -1194,6 +1244,7 @@ def auto_config_preprocess(
         clipping_bounds=clipping_bounds,
         intensity_moments=intensity_moments,
         is_2d=is_2d,
+        instance_seg=instance_seg,
     )
 
 
@@ -1246,7 +1297,19 @@ def auto_config_preprocess(
             NUM_WORKERS=num_workers,
             LOG_DIR=logs_dir,
             IS_2D=is_2d,
+            **(dict(
+                INSTANCE_SEG=True,
+                INSTANCE_MIN_SIZE=int(instance_min_size),
+                USE_SOFTMAX=True,
+            ) if instance_seg else {}),
         )
+
+        if instance_seg:
+            # the base config may come from an older version of biom3d without the instance variables
+            with open(config_path) as f:
+                if not any(line.startswith("INSTANCE_SEG = True") for line in f):
+                    print("[Warning] The base configuration file has no 'INSTANCE_SEG' variable, the predictions would not be split into objects. "
+                          "Copy the INSTANCE_* variables and the POSTPROCESSOR definition from biom3d/config_default.py into: {}".format(config_path))
 
         if not print_param: print("Auto-config done! Configuration saved in: ", config_path)
         if print_param:
@@ -1303,6 +1366,10 @@ if __name__=='__main__':
         help="(default=False) Debug mode. Whether to print all image filenames while preprocessing.") 
     parser.add_argument("--is_2d", default=False,dest='is_2d',
         help="(default=False) Whether the image is 2d.")
+    parser.add_argument("--instance_seg", default=False, action='store_true', dest='instance_seg',
+        help="(default=False) Whether the masks are instance masks (one integer ID per object). The model is trained to predict object interiors and edges, and predictions are split into individual objects.")
+    parser.add_argument("--instance_min_size", type=int, default=None,
+        help="(default=None) Only with --instance_seg. Objects smaller than this number of voxels are removed after prediction. Estimated from the masks if not set.")
     args = parser.parse_args()
 
     auto_config_preprocess(
@@ -1327,6 +1394,8 @@ if __name__=='__main__':
         print_param=args.remote,
         debug=args.debug,
         is_2d=args.is_2d,
+        instance_seg=args.instance_seg,
+        instance_min_size=args.instance_min_size,
         )
 
 #---------------------------------------------------------------------------

@@ -11,7 +11,14 @@ import numpy as np
 from skimage.io import imread
 from tqdm import tqdm
 
-from biom3d.utils import keep_biggest_volume_centered, adaptive_imread, keep_big_volumes, resize_3d
+from biom3d.utils import (
+    keep_biggest_volume_centered,
+    adaptive_imread,
+    keep_big_volumes,
+    resize_3d,
+    probabilities_to_instances,
+    smallest_label_dtype,
+)
 
 #---------------------------------------------------------------------------
 # model predictor for segmentation
@@ -689,6 +696,74 @@ def seg_postprocessing(
     
     print("Post-processing done!")
     print("Output shape:",out.shape)
+    return out
+
+#---------------------------------------------------------------------------
+
+def instance_postprocessing(
+        logit:np.ndarray|torch.Tensor,
+        original_shape:tuple[int],
+        min_size:int=0,
+        seed_threshold:float=0.5,
+        return_logit:bool=False,
+        is_2d:bool=False,
+        **kwargs, # just for handling other image metadata
+    )->np.ndarray:
+    """
+    Post-process the output of a model trained for instance segmentation.
+
+    The model must have been trained on background/interior/edge masks (see
+    `biom3d.utils.instances_to_3class`, applied automatically by the preprocessing
+    when `instance_seg=True`). The softmax probabilities are resampled to the
+    original image shape, then split into individual objects with a seeded watershed.
+
+    Parameters
+    ----------
+    logit : numpy.ndarray or torch.Tensor
+        Model output of shape (3, D, H, W).
+    original_shape : tuple of int
+        Shape of the original image, the output is resampled to it.
+    min_size : int, default=0
+        Objects smaller than this number of voxels (in the original image) are removed.
+        Set automatically from the training masks by the preprocessing.
+    seed_threshold : float, default=0.5
+        Minimum interior probability for a voxel to be used as a watershed seed.
+        Increase it if touching objects are merged, decrease it if objects are lost.
+    return_logit : bool, default=False
+        If True, return the resampled probabilities instead of the instance mask.
+    is_2d : bool, default=False
+        Whether the image is 2D.
+    **kwargs : dict
+        Other image metadata, ignored.
+
+    Returns
+    -------
+    numpy.ndarray
+        Instance mask: 0 for background, 1..N for the N objects. The dtype is the
+        smallest unsigned integer type able to store N.
+    """
+    if original_shape is not None:
+        if is_2d: original_shape = (1, original_shape[-2], original_shape[-1])
+        else: original_shape = original_shape[-3:]
+
+    print("Post-processing...")
+    if not isinstance(logit, torch.Tensor):
+        logit = torch.as_tensor(logit)
+    prob = logit.float().softmax(dim=0).numpy()
+    if original_shape is not None:
+        prob = resize_3d(prob, original_shape, order=1)
+
+    if return_logit:
+        print("Returning probabilities...")
+        print("Post-processing done!")
+        return prob
+
+    out = probabilities_to_instances(prob, seed_threshold=seed_threshold, min_size=min_size)
+    out = out.astype(smallest_label_dtype(int(out.max())))
+
+    print("Number of objects found:", int(out.max()))
+    print("Post-processing done!")
+    print("Output shape:", out.shape)
     return out
 
 #---------------------------------------------------------------------------

@@ -12,4 +12,5 @@ from .image import *
 from .config import *
 from .data_augmentation import *
 from .eval_metrics import *
+from .instance import *
 from .deprecated import *

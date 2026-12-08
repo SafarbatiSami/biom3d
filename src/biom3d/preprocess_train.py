@@ -19,6 +19,8 @@ def preprocess_train(
         max_dim:int=128,
         num_epochs:int=1000,
         is_2d:bool=False,
+        instance_seg:bool=False,
+        instance_min_size:int|None=None,
         )->Builder:
     """
     Preprocess images and masks, then launch training with given configuration.
@@ -47,6 +49,12 @@ def preprocess_train(
         Number of epochs for training.
     is_2d : bool, default=False
         Whether to treat the input data as 2D slices.
+    instance_seg : bool, default=False
+        Whether the masks are instance masks (one integer ID per object). If True,
+        predictions are split into individual objects.
+    instance_min_size : int or None, optional
+        Only with `instance_seg`. Minimum object size, in voxels, kept after prediction.
+        Estimated from the masks if None.
 
     Returns
     -------
@@ -64,7 +72,9 @@ def preprocess_train(
         desc=desc, 
         max_dim=max_dim,
         num_epochs=num_epochs,
-        is_2d=is_2d
+        is_2d=is_2d,
+        instance_seg=instance_seg,
+        instance_min_size=instance_min_size,
     )
 
     # training
@@ -95,6 +105,10 @@ if __name__=='__main__':
         help="(default=False) Whether to use CT-Scan normalization routine (cf. nnUNet).") 
     parser.add_argument("--is_2d", default=False, dest='is_2d',
         help="(default=False) Whether the image is 2d.")
+    parser.add_argument("--instance_seg", default=False, action='store_true', dest='instance_seg',
+        help="(default=False) Whether the masks are instance masks (one integer ID per object). The model is trained to predict object interiors and edges, and predictions are split into individual objects.")
+    parser.add_argument("--instance_min_size", type=int, default=None,
+        help="(default=None) Only with --instance_seg. Objects smaller than this number of voxels are removed after prediction. Estimated from the masks if not set.")
 
     args = parser.parse_args()
 
@@ -109,4 +123,6 @@ if __name__=='__main__':
         max_dim=args.max_dim,
         num_epochs=args.num_epochs,
         is_2d=args.is_2d,
+        instance_seg=args.instance_seg,
+        instance_min_size=args.instance_min_size,
     )
